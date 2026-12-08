@@ -21,6 +21,8 @@ $Gifts = @(
   @('enemy','妨害','敵機','プリンの大空ダッシュ（仮）'), @('squad','妨害','敵の編隊','プリンの大空ダッシュ（仮）'), @('ace','妨害','エース機','プリンの大空ダッシュ（仮）'), @('missile','妨害','追尾ミサイル','プリンの大空ダッシュ（仮）'), @('rocks','妨害','いん石群','プリンの大空ダッシュ（仮）'), @('turb','妨害','乱気流','プリンの大空ダッシュ（仮）'), @('flip','妨害','操作反転','プリンの大空ダッシュ（仮）'), @('fog','妨害','霧','プリンの大空ダッシュ（仮）'), @('stall','妨害','エンジン不調','プリンの大空ダッシュ（仮）'), @('tostart','妨害','距離リセット','プリンの大空ダッシュ（仮）'), @('boss','妨害','ボス出現','プリンの大空ダッシュ（仮）'), @('down','妨害','機体ダウン','プリンの大空ダッシュ（仮）'), @('bird','妨害','鳥にされる','プリンの大空ダッシュ（仮）'), @('0','妨害','強制終了','プリンの大空ダッシュ（仮）'), @('barrier','救済','バリア','プリンの大空ダッシュ（仮）'), @('power','救済','連射強化','プリンの大空ダッシュ（仮）'), @('bomb','救済','全滅ボム','プリンの大空ダッシュ（仮）'), @('heal','救済','回復','プリンの大空ダッシュ（仮）'), @('boost','救済','ブースト','プリンの大空ダッシュ（仮）'), @('wing','救済','僚機','プリンの大空ダッシュ（仮）'), @('up','救済','機体アップ','プリンの大空ダッシュ（仮）'), @('jet','救済','戦闘機に乗りかえ','プリンの大空ダッシュ（仮）'), @('ahead','救済','距離進む','プリンの大空ダッシュ（仮）'), @('warp','救済','ゴール近くへワープ','プリンの大空ダッシュ（仮）'), @('winplus','救済','WINプラス','プリンの大空ダッシュ（仮）'),
   # 連打ゲーム（仮）：どのギフトでもこの1つ。本文に coins・gift・count を入れる
   @('renda','妨害','値段分だけ数字が増える','プリンの連打百裂拳'),
+  # ギフトバトル（仮）：どのギフトでもこの1つ。本文に coins・gift・uid・avatar（{picture}）を入れる
+  @('battle','妨害','ギフトでバトル（バラで挑戦者）','プリンのギフトバトル（仮）'),
   # プリンのリズムラン（仮）
   @('block','妨害','障害物追加','プリンのリズムラン（仮）'), @('double','妨害','障害物2倍','プリンのリズムラン（仮）'), @('fast','妨害','早送り','プリンのリズムラン（仮）'), @('mute','妨害','無音','プリンのリズムラン（仮）'), @('dark','妨害','暗転','プリンのリズムラン（仮）'), @('flip','妨害','操作反転','プリンのリズムラン（仮）'), @('wave','妨害','道のうねり','プリンのリズムラン（仮）'), @('levelup','妨害','難易度アップ','プリンのリズムラン（仮）'), @('0','妨害','強制終了','プリンのリズムラン（仮）'), @('barrier','救済','バリア','プリンのリズムラン（仮）'), @('heal','救済','ミス取り消し','プリンのリズムラン（仮）'), @('star','救済','無敵','プリンのリズムラン（仮）'), @('guide','救済','お助けガイド','プリンのリズムラン（仮）'), @('slow','救済','スロー','プリンのリズムラン（仮）'), @('winplus','救済','WINプラス','プリンのリズムラン（仮）'),
   # プリンのお絵かきジャッジ（仮）
@@ -96,7 +98,22 @@ function Read-Request($client) {
   $head = [System.Text.Encoding]::ASCII.GetString($all)
   $body = ''
   if ($headerEnd -ge 0 -and $all.Length -gt $headerEnd + 4) { $body = $enc.GetString($all, $headerEnd + 4, $all.Length - $headerEnd - 4) }
-  return @{ Line = ($head -split "`r`n")[0]; Body = $body }
+  $hdr = @{}
+  foreach ($h in (($head -split "`r`n`r`n")[0] -split "`r`n" | Select-Object -Skip 1)) {
+    $i = $h.IndexOf(':'); if ($i -gt 0) { $hdr[$h.Substring(0, $i).Trim().ToLower()] = $h.Substring($i + 1).Trim() }
+  }
+  return @{ Line = ($head -split "`r`n")[0]; Body = $body; Headers = $hdr }
+}
+function Test-FromWebPage($hdr) {
+  # ウェブページ（インターネットのサイト）からの通信かどうか（2026-12-08 追加：セキュリティ）
+  # ゲームはファイルとして開く（file://）ので Origin は "null"。Stream to Earn はブラウザではないので Origin も Sec-Fetch-Site もない。
+  # 自分の URL 一覧ページ（http://127.0.0.1:8787/）の「試す」も通す。それ以外のサイトから来たものは断る。
+  $o = $hdr['origin']; $site = $hdr['sec-fetch-site']
+  $self = '^https?://(127\.0\.0\.1|localhost):' + $Port + '$'
+  if ($o -and $o -ne 'null' -and $o -notmatch $self) { return $true }
+  $ref = $hdr['referer']; if ($ref -and $ref -match '^https?://' -and $ref -notmatch ('^https?://(127\.0\.0\.1|localhost):' + $Port + '/')) { return $true }
+  if ($site -and $site -ne 'same-origin' -and $site -ne 'none' -and $o -ne 'null') { return $true }
+  return $false
 }
 function Get-SenderName([string]$path, [string]$body) {
   # 送った人の名前：URL の ?name=… か、本文(JSON)の name / nickname / user などから取り出す
@@ -121,13 +138,14 @@ function Get-GiftInfo([string]$path, [string]$body) {
   $info = @{}
   $j = $null
   if ($body.Trim().StartsWith('{')) { try { $j = $body | ConvertFrom-Json } catch {} }
-  foreach ($k in @('coins','gift','count','uid')) {
+  foreach ($k in @('coins','gift','count','uid','avatar')) {
     $v = ''
     if ($path -match ('[?&]' + $k + '=([^&]*)')) { $v = [System.Uri]::UnescapeDataString(($Matches[1] -replace '\+',' ')) }
     if (-not $v -and $j) { $x = $j.$k; if ($null -ne $x) { $v = "$x" } }
     $v = ($v -replace '[\r\n\t]',' ').Trim()
     if ($v -match '^\{.*\}$' -or $v -match '^%.*%$') { $v = '' }   # 変数が置き換わっていないときは空
-    if ($v.Length -gt 40) { $v = $v.Substring(0, 40) }
+    $max = 40; if ($k -eq 'avatar') { $max = 1000; if ($v -notmatch '^https?://') { $v = '' } }   # アイコンの URL（ギフトバトル、2026-12-07）は長いので 1000 まで
+    if ($v.Length -gt $max) { $v = $v.Substring(0, $max) }
     if ($v) { $info[$k] = $v }
   }
   return $info
@@ -187,6 +205,13 @@ while ($true) {
     $line = $req.Line
     $parts = $line -split ' '
     $method = $parts[0]; $path = if ($parts.Length -gt 1) { $parts[1] } else { '/' }
+    if (Test-FromWebPage $req.Headers) {
+      $from = if ($req.Headers['origin']) { $req.Headers['origin'] } elseif ($req.Headers['referer']) { $req.Headers['referer'] } else { '不明' }
+      Write-Host ("{0}  ウェブページからの通信を断りました（{1}）" -f (Get-Date -Format 'HH:mm:ss'), $from) -ForegroundColor Yellow
+      Send-Bytes $c.GetStream() "HTTP/1.1 403 Forbidden`r`nContent-Type: text/plain`r`nContent-Length: 9`r`nConnection: close`r`n`r`nForbidden"
+      try { $c.Close() } catch {}
+      continue
+    }
 
     if ($method -eq 'OPTIONS') {
       $s = $c.GetStream()
@@ -220,6 +245,7 @@ while ($true) {
       $who = ''; if ($sender) { $who = "（$sender さん）" }
       $extra = ''
       if ($info.Count -gt 0) { $extra = "  [" + ((@('gift','coins','count','uid') | Where-Object { $info.ContainsKey($_) } | ForEach-Object { "$_=$($info[$_])" }) -join ' ') + "]" }
+      if ($info.ContainsKey('avatar')) { $extra += '  アイコンあり' }
       Write-Host ("{0}  {1}{2}{3}  → ゲーム {4} 台" -f (Get-Date -Format 'HH:mm:ss'), $name, $who, $extra, $clients.Count)
       Send-Response $c '200 OK' 'text/plain; charset=utf-8' 'OK'
       continue
